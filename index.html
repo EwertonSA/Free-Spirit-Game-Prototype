@@ -41,7 +41,7 @@
 </head>
 <body>
   <canvas id="gameCanvas" aria-label="6 by 8 Spirit Hunter game board"></canvas>
-  <div class="step-label">Step 13: Enemy Movement &amp; Attack</div>
+  <div class="step-label">Step 14: Health &amp; Deck HUD Readouts</div>
 
   <script>
     const CONFIG = {
@@ -183,7 +183,7 @@
       const boardCardGap = 24;
       const compositionHeight = boardHeight + boardCardGap + cardHeight;
       const horizontalPadding = 32;
-      const topPadding = 48;
+      const topPadding = 104;
       const bottomPadding = 24;
       boardScale = Math.min(
         1,
@@ -493,6 +493,13 @@
         ctx.fill();
         drawTokenLabel(ctx, "E", x, y + 3);
         drawFacingIndicator(ctx, x, y, 23, enemy.facing);
+        ctx.fillStyle = "rgba(18,20,24,0.92)";
+        ctx.fillRect(x - 26, y - 43, 52, 16);
+        ctx.fillStyle = "#e5e7eb";
+        ctx.font = "10px monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(`HP: ${enemy.hp}`, x, y - 35);
       }
     }
 
@@ -584,6 +591,52 @@
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText("End Turn", buttonX + buttonWidth / 2, buttonY + buttonHeight / 2);
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      ctx.save();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const hudX = 12;
+      const hudY = 40;
+      const hudWidth = Math.max(0, viewWidth - hudX * 2);
+      const hudHeight = 52;
+      ctx.fillStyle = "rgba(18,20,24,0.94)";
+      ctx.fillRect(hudX, hudY, hudWidth, hudHeight);
+      ctx.strokeStyle = CONFIG.COLORS.gridBorder;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(hudX + 0.5, hudY + 0.5, hudWidth - 1, hudHeight - 1);
+      ctx.font = "13px monospace";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+
+      const drawReadout = (label, value, x, y, valueColor) => {
+        ctx.fillStyle = "#e5e7eb";
+        ctx.fillText(label, x, y);
+        const valueX = x + ctx.measureText(label).width;
+        ctx.fillStyle = valueColor;
+        ctx.fillText(String(value), valueX, y);
+      };
+
+      drawReadout(
+        "Hunter HP: ",
+        `${state.hunter.hp}/${state.hunter.maxHp}`,
+        hudX + 8,
+        hudY + 8,
+        "#93c5fd"
+      );
+      drawReadout(
+        "Binding HP: ",
+        `${state.spirit.hp}/${state.spirit.maxHp}`,
+        Math.max(viewWidth / 2, hudX + 150),
+        hudY + 8,
+        "#c084fc"
+      );
+      drawReadout("Turn: ", state.turnNumber, hudX + 8, hudY + 30, "#93c5fd");
+      const deckX = Math.max(hudX + 100, viewWidth * 0.35);
+      drawReadout("Deck: ", state.deck.length, deckX, hudY + 30, "#93c5fd");
+      const discardX =
+        deckX + ctx.measureText(`Deck: ${state.deck.length} · `).width;
+      drawReadout("Discard: ", state.discard.length, discardX, hudY + 30, "#c084fc");
+      ctx.restore();
     }
 
     function handleInput(e) {
