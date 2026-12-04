@@ -1,0 +1,680 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spirit Hunter — Tactical Board</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      background: #121418;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      background: #121418;
+    }
+
+    #gameCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .step-label {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      color: rgba(255, 255, 255, 0.7);
+      font: 12px monospace;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="gameCanvas" aria-label="6 by 8 Spirit Hunter game board"></canvas>
+  <div class="step-label">Step 13: Enemy Movement &amp; Attack</div>
+
+  <script>
+    const CONFIG = {
+      COLS: 6,
+      ROWS: 8,
+      TILE_SIZE: 72,
+      moveRange: 1,
+      hazardDamage: 1,
+      enemyDamage: 1,
+      handSize: 3,
+      CARD_DEFS: {
+        strike: { id: "strike", name: "Strike", type: "melee", damage: 2 },
+        shot: { id: "shot", name: "Shot", type: "ranged", damage: 1 },
+        shove: { id: "shove", name: "Shove", type: "push", distance: 1, damage: 0 }
+      },
+      COLORS: {
+        boardDark: "#1e2229",
+        boardLight: "#262b34",
+        gridBorder: "#363d49",
+        hunter: "#3b82f6",
+        spirit: "#a855f7",
+        enemy: "#ef4444",
+        hazard: "#f59e0b"
+      }
+    };
+
+    const state = {
+      grid: Array.from({ length: CONFIG.ROWS }, () => Array(CONFIG.COLS).fill(null)),
+      hunter: {
+        col: 2,
+        row: 7,
+        hp: 5,
+        maxHp: 5,
+        facing: "up",
+        hitFlashTimer: 0
+      },
+      hasMovedThisTurn: false,
+      validMoves: [],
+      validTargets: [],
+      deck: [],
+      discard: [],
+      hand: [],
+      selectedCardIndex: null,
+      cardRects: [],
+      endTurnBtnRect: null,
+      turnNumber: 1,
+      spirit: { col: 3, row: 0, bound: true, hp: 4, maxHp: 4 },
+      enemies: [
+        { col: 2, row: 5, hp: 2, facing: "down", hitFlashTimer: 0 },
+        { col: 4, row: 2, hp: 2, facing: "down", hitFlashTimer: 0 }
+      ],
+      hazards: [
+        { col: 5, row: 4 },
+        { col: 5, row: 3 },
+        { col: 2, row: 4 }
+      ]
+    };
+
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    let viewWidth = 0;
+    let viewHeight = 0;
+    let boardScale = 1;
+    let boardX = 0;
+    let boardY = 0;
+    let lastFrameTime = 0;
+
+    function initGame() {
+      window.addEventListener("resize", resizeCanvas);
+      window.addEventListener("keydown", handleInput);
+      canvas.addEventListener("click", handleInput);
+      canvas.addEventListener("contextmenu", handleInput);
+      resizeCanvas();
+      computeValidMoves();
+      state.deck = shuffleArray(createStarterDeck());
+      drawHand();
+      requestAnimationFrame(render);
+    }
+
+    function createStarterDeck() {
+      const cardTypes = [
+        "strike", "strike", "strike",
+        "shot", "shot",
+        "shove", "shove"
+      ];
+      return cardTypes.map((type, index) => ({
+        ...CONFIG.CARD_DEFS[type],
+        id: `${type}-${index + 1}`,
+        type: CONFIG.CARD_DEFS[type].type || type
+      }));
+    }
+
+    function shuffleArray(arr) {
+      for (let i = arr.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+      }
+      return arr;
+    }
+
+    function drawHand(count = CONFIG.handSize) {
+      for (let i = 0; i < count; i += 1) {
+        if (state.deck.length === 0 && state.discard.length > 0) {
+          state.deck = shuffleArray(state.discard.splice(0));
+        }
+        if (state.deck.length === 0) break;
+        state.hand.push(state.deck.pop());
+      }
+    }
+
+    function endPlayerTurn() {
+      state.discard.push(...state.hand);
+      state.hand = [];
+      state.selectedCardIndex = null;
+      state.validTargets = [];
+      state.turnNumber += 1;
+      runEnemyTurn();
+      state.hasMovedThisTurn = false;
+      computeValidMoves();
+      drawHand();
+    }
+
+    function resizeCanvas() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      viewWidth = window.innerWidth;
+      viewHeight = window.innerHeight;
+      canvas.width = Math.round(viewWidth * dpr);
+      canvas.height = Math.round(viewHeight * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const boardWidth = CONFIG.COLS * CONFIG.TILE_SIZE;
+      const boardHeight = CONFIG.ROWS * CONFIG.TILE_SIZE;
+      const cardHeight = 140;
+      const cardGap = 12;
+      const cardWidth = 110;
+      const buttonWidth = 110;
+      const controlsWidth =
+        CONFIG.handSize * cardWidth + (CONFIG.handSize - 1) * cardGap + cardGap + buttonWidth;
+      const boardCardGap = 24;
+      const compositionHeight = boardHeight + boardCardGap + cardHeight;
+      const horizontalPadding = 32;
+      const topPadding = 48;
+      const bottomPadding = 24;
+      boardScale = Math.min(
+        1,
+        (viewWidth - horizontalPadding * 2) / Math.max(boardWidth, controlsWidth),
+        (viewHeight - topPadding - bottomPadding) / compositionHeight
+      );
+      boardScale = Math.max(0, boardScale);
+      boardX = (viewWidth - boardWidth * boardScale) / 2;
+      boardY = topPadding +
+        (viewHeight - topPadding - bottomPadding - compositionHeight * boardScale) / 2;
+    }
+
+    function computeValidMoves() {
+      state.validMoves = [];
+      if (state.hasMovedThisTurn) return;
+
+      for (let row = 0; row < CONFIG.ROWS; row += 1) {
+        for (let col = 0; col < CONFIG.COLS; col += 1) {
+          const distance = Math.abs(col - state.hunter.col) + Math.abs(row - state.hunter.row);
+          if (distance === 0 || distance > CONFIG.moveRange) continue;
+
+          const occupiedBySpirit = state.spirit.col === col && state.spirit.row === row;
+          const occupiedByEnemy = state.enemies.some(
+            (enemy) => enemy.col === col && enemy.row === row
+          );
+          const occupiedByBlocker = state.grid[row][col] !== null;
+          if (!occupiedBySpirit && !occupiedByEnemy && !occupiedByBlocker) {
+            state.validMoves.push({ col, row });
+          }
+        }
+      }
+    }
+
+    function computeValidTargets() {
+      state.validTargets = [];
+      if (state.selectedCardIndex === null) return;
+      const selectedCard = state.hand[state.selectedCardIndex];
+      if (selectedCard && selectedCard.type === "ranged") {
+        computeRangedTargets();
+        return;
+      }
+
+      const directions = [
+        { col: 0, row: -1 },
+        { col: 0, row: 1 },
+        { col: -1, row: 0 },
+        { col: 1, row: 0 }
+      ];
+      for (const direction of directions) {
+        const col = state.hunter.col + direction.col;
+        const row = state.hunter.row + direction.row;
+        if (col >= 0 && col < CONFIG.COLS && row >= 0 && row < CONFIG.ROWS) {
+          state.validTargets.push({ col, row });
+        }
+      }
+    }
+
+    function computeRangedTargets() {
+      state.validTargets = [];
+      const directions = [
+        { col: 1, row: 0 },
+        { col: -1, row: 0 },
+        { col: 0, row: 1 },
+        { col: 0, row: -1 }
+      ];
+
+      for (const direction of directions) {
+        let col = state.hunter.col + direction.col;
+        let row = state.hunter.row + direction.row;
+        while (col >= 0 && col < CONFIG.COLS && row >= 0 && row < CONFIG.ROWS) {
+          if (getEntityAt(col, row)) {
+            state.validTargets.push({ col, row });
+            break;
+          }
+          col += direction.col;
+          row += direction.row;
+        }
+      }
+    }
+
+    function setFacingFromDelta(fighter, dCol, dRow) {
+      if (dCol < 0) fighter.facing = "left";
+      else if (dCol > 0) fighter.facing = "right";
+      else if (dRow < 0) fighter.facing = "up";
+      else if (dRow > 0) fighter.facing = "down";
+    }
+
+    function applyHazardCheck(entity) {
+      const hazardIndex = state.hazards.findIndex(
+        (hazard) => hazard.col === entity.col && hazard.row === entity.row
+      );
+      if (hazardIndex === -1) return;
+
+      entity.hp = Math.max(0, entity.hp - CONFIG.hazardDamage);
+      entity.hitFlashTimer = 0.25;
+      state.hazards.splice(hazardIndex, 1);
+    }
+
+    function runEnemyTurn() {
+      for (const enemy of [...state.enemies]) {
+        if (enemy.hp <= 0) continue;
+
+        let distance =
+          Math.abs(enemy.col - state.hunter.col) + Math.abs(enemy.row - state.hunter.row);
+        if (distance > 1) {
+          const towardHunterCol = Math.sign(state.hunter.col - enemy.col);
+          const towardHunterRow = Math.sign(state.hunter.row - enemy.row);
+          const steps = [];
+          if (towardHunterCol !== 0) steps.push({ dCol: towardHunterCol, dRow: 0 });
+          if (towardHunterRow !== 0) steps.push({ dCol: 0, dRow: towardHunterRow });
+
+          for (const { dCol, dRow } of steps) {
+            const nextCol = enemy.col + dCol;
+            const nextRow = enemy.row + dRow;
+            const outsideGrid =
+              nextCol < 0 || nextCol >= CONFIG.COLS || nextRow < 0 || nextRow >= CONFIG.ROWS;
+            if (outsideGrid || state.grid[nextRow][nextCol] !== null) continue;
+            if (state.hunter.col === nextCol && state.hunter.row === nextRow) continue;
+            if (state.spirit.bound &&
+                state.spirit.col === nextCol && state.spirit.row === nextRow) continue;
+            if (state.enemies.some(
+              (other) => other !== enemy && other.col === nextCol && other.row === nextRow
+            )) continue;
+
+            enemy.col = nextCol;
+            enemy.row = nextRow;
+            setFacingFromDelta(enemy, dCol, dRow);
+            applyHazardCheck(enemy);
+            break;
+          }
+        }
+
+        state.enemies = state.enemies.filter((fighter) => fighter.hp > 0);
+        if (enemy.hp <= 0) continue;
+
+        distance =
+          Math.abs(enemy.col - state.hunter.col) + Math.abs(enemy.row - state.hunter.row);
+        if (distance === 1) {
+          setFacingFromDelta(
+            enemy,
+            state.hunter.col - enemy.col,
+            state.hunter.row - enemy.row
+          );
+          state.hunter.hp = Math.max(0, state.hunter.hp - CONFIG.enemyDamage);
+          state.hunter.hitFlashTimer = 0.25;
+        }
+      }
+
+      state.enemies = state.enemies.filter((enemy) => enemy.hp > 0);
+    }
+
+    function getEntityAt(col, row) {
+      const enemy = state.enemies.find((fighter) => fighter.col === col && fighter.row === row);
+      if (enemy) return enemy;
+      if (state.spirit.bound && state.spirit.col === col && state.spirit.row === row) {
+        return state.spirit;
+      }
+      return null;
+    }
+
+    function pushEntity(entity, dCol, dRow, steps) {
+      let moved = false;
+      for (let step = 0; step < steps; step += 1) {
+        const nextCol = entity.col + dCol;
+        const nextRow = entity.row + dRow;
+        const outsideGrid =
+          nextCol < 0 || nextCol >= CONFIG.COLS || nextRow < 0 || nextRow >= CONFIG.ROWS;
+        const occupied = getEntityAt(nextCol, nextRow) !== null;
+        const blocked = state.grid[nextRow]?.[nextCol] !== null;
+        if (outsideGrid || occupied || blocked) break;
+
+        entity.col = nextCol;
+        entity.row = nextRow;
+        moved = true;
+      }
+
+      if (moved) applyHazardCheck(entity);
+    }
+
+    function playCardAt(col, row) {
+      if (state.selectedCardIndex === null) return;
+      const isValidTarget = state.validTargets.some(
+        (target) => target.col === col && target.row === row
+      );
+      if (!isValidTarget) return;
+
+      const target = getEntityAt(col, row);
+      const card = state.hand[state.selectedCardIndex];
+      if (!target || !card) return;
+
+      if (card.type === "push") {
+        const dCol = Math.sign(col - state.hunter.col);
+        const dRow = Math.sign(row - state.hunter.row);
+        setFacingFromDelta(state.hunter, dCol, dRow);
+        pushEntity(target, dCol, dRow, card.distance || 1);
+      } else if (card.type === "melee" || card.type === "ranged") {
+        const dCol = col - state.hunter.col;
+        const dRow = row - state.hunter.row;
+        setFacingFromDelta(state.hunter, Math.sign(dCol), Math.sign(dRow));
+        target.hp = Math.max(0, target.hp - card.damage);
+      } else {
+        return;
+      }
+
+      state.enemies = state.enemies.filter((enemy) => enemy.hp > 0);
+      if (state.spirit.hp <= 0) state.spirit.bound = false;
+
+      const [playedCard] = state.hand.splice(state.selectedCardIndex, 1);
+      state.discard.push(playedCard);
+      state.selectedCardIndex = null;
+      state.validTargets = [];
+    }
+
+    function drawBoard(ctx) {
+      const size = CONFIG.TILE_SIZE;
+      const hazardSet = new Set(state.hazards.map(({ col, row }) => `${col},${row}`));
+      const targetSet = new Set(state.validTargets.map(({ col, row }) => `${col},${row}`));
+
+      for (let row = 0; row < CONFIG.ROWS; row += 1) {
+        for (let col = 0; col < CONFIG.COLS; col += 1) {
+          const x = col * size;
+          const y = row * size;
+          ctx.fillStyle = (col + row) % 2 === 0
+            ? CONFIG.COLORS.boardDark
+            : CONFIG.COLORS.boardLight;
+          ctx.fillRect(x, y, size, size);
+
+          if (hazardSet.has(`${col},${row}`)) {
+            ctx.strokeStyle = CONFIG.COLORS.hazard;
+            ctx.lineWidth = 2;
+            ctx.strokeRect(x + 5, y + 5, size - 10, size - 10);
+            ctx.beginPath();
+            ctx.moveTo(x + 22, y + 22);
+            ctx.lineTo(x + size - 22, y + size - 22);
+            ctx.moveTo(x + size - 22, y + 22);
+            ctx.lineTo(x + 22, y + size - 22);
+            ctx.stroke();
+          }
+
+          if (!state.hasMovedThisTurn &&
+              state.validMoves.some((move) => move.col === col && move.row === row)) {
+            ctx.fillStyle = "rgba(59, 130, 246, 0.25)";
+            ctx.fillRect(x, y, size, size);
+            ctx.strokeStyle = "#60a5fa";
+            ctx.lineWidth = 2;
+            ctx.strokeRect(x + 1, y + 1, size - 2, size - 2);
+          }
+
+          ctx.strokeStyle = CONFIG.COLORS.gridBorder;
+          ctx.lineWidth = 1;
+          ctx.strokeRect(x + 0.5, y + 0.5, size - 1, size - 1);
+
+          if (targetSet.has(`${col},${row}`)) {
+            ctx.fillStyle = "rgba(251, 191, 36, 0.22)";
+            ctx.fillRect(x, y, size, size);
+            ctx.strokeStyle = "#fbbf24";
+            ctx.lineWidth = 2;
+            ctx.strokeRect(x + 1, y + 1, size - 2, size - 2);
+          }
+
+          ctx.fillStyle = "rgba(255,255,255,0.25)";
+          ctx.font = "10px monospace";
+          ctx.textAlign = "left";
+          ctx.textBaseline = "top";
+          ctx.fillText(`${String.fromCharCode(65 + col)}${row + 1}`, x + 5, y + 5);
+        }
+      }
+    }
+
+    function drawEntities(ctx) {
+      const size = CONFIG.TILE_SIZE;
+
+      const hunterX = (state.hunter.col + 0.5) * size;
+      const hunterY = (state.hunter.row + 0.5) * size;
+      ctx.fillStyle = state.hunter.hitFlashTimer > 0 ? "#ffffff" : CONFIG.COLORS.hunter;
+      ctx.beginPath();
+      ctx.arc(hunterX, hunterY, 20, 0, Math.PI * 2);
+      ctx.fill();
+      drawTokenLabel(ctx, "H", hunterX, hunterY);
+      drawFacingIndicator(ctx, hunterX, hunterY, 20, state.hunter.facing);
+
+      const spiritX = (state.spirit.col + 0.5) * size;
+      const spiritY = (state.spirit.row + 0.5) * size;
+      ctx.save();
+      ctx.shadowColor = CONFIG.COLORS.spirit;
+      ctx.shadowBlur = 18;
+      ctx.fillStyle = CONFIG.COLORS.spirit;
+      ctx.beginPath();
+      ctx.moveTo(spiritX, spiritY - 23);
+      ctx.lineTo(spiritX + 23, spiritY);
+      ctx.lineTo(spiritX, spiritY + 23);
+      ctx.lineTo(spiritX - 23, spiritY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      drawTokenLabel(ctx, "S", spiritX, spiritY);
+
+      for (const enemy of state.enemies) {
+        const x = (enemy.col + 0.5) * size;
+        const y = (enemy.row + 0.5) * size;
+        ctx.fillStyle = CONFIG.COLORS.enemy;
+        ctx.beginPath();
+        ctx.moveTo(x, y - 23);
+        ctx.lineTo(x + 23, y + 18);
+        ctx.lineTo(x - 23, y + 18);
+        ctx.closePath();
+        ctx.fill();
+        drawTokenLabel(ctx, "E", x, y + 3);
+        drawFacingIndicator(ctx, x, y, 23, enemy.facing);
+      }
+    }
+
+    function drawFacingIndicator(ctx, cx, cy, radius, facing) {
+      const direction = {
+        up: { x: 0, y: -1 },
+        down: { x: 0, y: 1 },
+        left: { x: -1, y: 0 },
+        right: { x: 1, y: 0 }
+      }[facing];
+      if (!direction) return;
+
+      const perpendicular = { x: -direction.y, y: direction.x };
+      const tipDistance = radius + 8;
+      const baseDistance = radius - 2;
+      const halfWidth = 5;
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.moveTo(cx + direction.x * tipDistance, cy + direction.y * tipDistance);
+      ctx.lineTo(
+        cx + direction.x * baseDistance + perpendicular.x * halfWidth,
+        cy + direction.y * baseDistance + perpendicular.y * halfWidth
+      );
+      ctx.lineTo(
+        cx + direction.x * baseDistance - perpendicular.x * halfWidth,
+        cy + direction.y * baseDistance - perpendicular.y * halfWidth
+      );
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    function drawTokenLabel(ctx, label, x, y) {
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 15px monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, x, y);
+    }
+
+    function drawUI(ctx) {
+      state.cardRects = [];
+      state.endTurnBtnRect = null;
+      const cardWidth = 110;
+      const cardHeight = 140;
+      const cardGap = 12;
+      const totalWidth = state.hand.length * cardWidth + Math.max(0, state.hand.length - 1) * cardGap;
+      const buttonWidth = 110;
+      const buttonHeight = 42;
+      const controlsWidth = totalWidth + cardGap + buttonWidth;
+      const startX = (CONFIG.COLS * CONFIG.TILE_SIZE - controlsWidth) / 2;
+      const y = CONFIG.ROWS * CONFIG.TILE_SIZE + 24;
+
+      state.hand.forEach((card, idx) => {
+        const x = startX + idx * (cardWidth + cardGap);
+        const selected = idx === state.selectedCardIndex;
+        state.cardRects.push({ x, y, width: cardWidth, height: cardHeight });
+
+        ctx.fillStyle = "#1e2229";
+        ctx.fillRect(x, y, cardWidth, cardHeight);
+        ctx.strokeStyle = selected ? "#fbbf24" : CONFIG.COLORS.gridBorder;
+        ctx.lineWidth = selected ? 3 : 1;
+        ctx.strokeRect(x + 0.5, y + 0.5, cardWidth - 1, cardHeight - 1);
+
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 13px monospace";
+        ctx.fillText(card.name, x + cardWidth / 2, y + 14, cardWidth - 14);
+        ctx.fillStyle = "#cbd5e1";
+        ctx.font = "10px monospace";
+        ctx.fillText(card.type.toUpperCase(), x + cardWidth / 2, y + 46, cardWidth - 14);
+        ctx.fillStyle = "rgba(255,255,255,0.65)";
+        const detail = card.damage !== undefined ? `Damage: ${card.damage}` : card.effect;
+        ctx.fillText(detail, x + cardWidth / 2, y + 66, cardWidth - 14);
+      });
+
+      const buttonX = startX + totalWidth + cardGap;
+      const buttonY = y + (cardHeight - buttonHeight) / 2;
+      state.endTurnBtnRect = {
+        x: buttonX,
+        y: buttonY,
+        width: buttonWidth,
+        height: buttonHeight
+      };
+      ctx.fillStyle = "#2563eb";
+      ctx.fillRect(buttonX, buttonY, buttonWidth, buttonHeight);
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "12px monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("End Turn", buttonX + buttonWidth / 2, buttonY + buttonHeight / 2);
+    }
+
+    function handleInput(e) {
+      if (e.type === "keydown") {
+        if (e.code === "Space") {
+          e.preventDefault();
+          if (!e.repeat) endPlayerTurn();
+        }
+        return;
+      }
+      if (e.type === "contextmenu") {
+        e.preventDefault();
+        state.selectedCardIndex = null;
+        computeValidTargets();
+        return;
+      }
+      if (e.type !== "click") return;
+      if (boardScale === 0) return;
+
+      const rect = canvas.getBoundingClientRect();
+      const canvasX = (e.clientX - rect.left) * (viewWidth / rect.width);
+      const canvasY = (e.clientY - rect.top) * (viewHeight / rect.height);
+      const localX = (canvasX - boardX) / boardScale;
+      const localY = (canvasY - boardY) / boardScale;
+      const endTurnBtn = state.endTurnBtnRect;
+      if (endTurnBtn &&
+          localX >= endTurnBtn.x && localX <= endTurnBtn.x + endTurnBtn.width &&
+          localY >= endTurnBtn.y && localY <= endTurnBtn.y + endTurnBtn.height) {
+        endPlayerTurn();
+        return;
+      }
+      const cardIndex = state.cardRects.findIndex(
+        ({ x, y, width, height }) =>
+          localX >= x && localX <= x + width && localY >= y && localY <= y + height
+      );
+      if (cardIndex !== -1) {
+        state.selectedCardIndex = state.selectedCardIndex === cardIndex ? null : cardIndex;
+        computeValidTargets();
+        return;
+      }
+
+      const col = Math.floor((canvasX - boardX) / (CONFIG.TILE_SIZE * boardScale));
+      const row = Math.floor((canvasY - boardY) / (CONFIG.TILE_SIZE * boardScale));
+      if (state.selectedCardIndex !== null) {
+        playCardAt(col, row);
+        return;
+      }
+
+      if (state.hasMovedThisTurn) return;
+      const move = state.validMoves.find((candidate) => candidate.col === col && candidate.row === row);
+      if (!move) return;
+
+      const prevCol = state.hunter.col;
+      const prevRow = state.hunter.row;
+      setFacingFromDelta(state.hunter, col - prevCol, row - prevRow);
+      state.hunter.col = col;
+      state.hunter.row = row;
+      state.hasMovedThisTurn = true;
+      applyHazardCheck(state.hunter);
+      state.validMoves = [];
+      computeValidTargets();
+    }
+
+    function render(timestamp) {
+      const dt = lastFrameTime === 0 ? 0 : Math.max(0, (timestamp - lastFrameTime) / 1000);
+      lastFrameTime = timestamp;
+      state.hunter.hitFlashTimer = Math.max(0, state.hunter.hitFlashTimer - dt);
+      for (const enemy of state.enemies) {
+        enemy.hitFlashTimer = Math.max(0, enemy.hitFlashTimer - dt);
+      }
+
+      ctx.setTransform(
+        Math.min(window.devicePixelRatio || 1, 2),
+        0,
+        0,
+        Math.min(window.devicePixelRatio || 1, 2),
+        0,
+        0
+      );
+      ctx.clearRect(0, 0, viewWidth, viewHeight);
+      ctx.save();
+      ctx.translate(boardX, boardY);
+      ctx.scale(boardScale, boardScale);
+      drawBoard(ctx);
+      drawEntities(ctx);
+      drawUI(ctx);
+      ctx.restore();
+      requestAnimationFrame(render);
+    }
+
+    initGame();
+  </script>
+</body>
+</html>
