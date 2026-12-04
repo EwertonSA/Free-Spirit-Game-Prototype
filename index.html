@@ -41,7 +41,7 @@
 </head>
 <body>
   <canvas id="gameCanvas" aria-label="6 by 8 Spirit Hunter game board"></canvas>
-  <div class="step-label">Step 18: Main Menu, How to Play, Settings &amp; Pause</div>
+  <div class="step-label">Step 19: Intro &amp; Ending Scenes</div>
 
   <script>
     const CONFIG = {
@@ -98,7 +98,8 @@
       turnNumber: 1,
       gameStatus: "playing",
       retryBtnRect: null,
-      screen: "menu",
+      endingBtnRect: null,
+      screen: "intro",
       paused: false,
       soundEnabled: true,
       menuBtnRects: {},
@@ -172,6 +173,7 @@
       state.turnNumber = 1;
       state.gameStatus = "playing";
       state.retryBtnRect = null;
+      state.endingBtnRect = null;
       state.screen = "playing";
       state.paused = false;
       state.menuBtnRects = {};
@@ -732,6 +734,167 @@
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.fillStyle = state.paused ? "rgba(0,0,0,0.78)" : "#121418";
       ctx.fillRect(0, 0, viewWidth, viewHeight);
+
+      if (state.screen === "intro") {
+        const background = ctx.createLinearGradient(0, 0, 0, viewHeight);
+        background.addColorStop(0, "#11131a");
+        background.addColorStop(1, "#211b2e");
+        ctx.fillStyle = background;
+        ctx.fillRect(0, 0, viewWidth, viewHeight);
+
+        const centerX = viewWidth / 2;
+        const sceneY = viewHeight * 0.53;
+        const pulse = 0.8 + 0.2 * Math.sin(performance.now() / 400);
+        ctx.save();
+        ctx.shadowColor = "#8b5cf6";
+        ctx.shadowBlur = 22 * pulse;
+        ctx.strokeStyle = "rgba(168,85,247,0.7)";
+        ctx.lineWidth = 12;
+        ctx.beginPath();
+        ctx.moveTo(centerX - 40, sceneY - 130);
+        ctx.lineTo(centerX + 16, sceneY - 35);
+        ctx.lineTo(centerX - 26, sceneY + 45);
+        ctx.lineTo(centerX + 42, sceneY + 138);
+        ctx.stroke();
+        ctx.restore();
+
+        const hunterX = viewWidth * 0.28;
+        ctx.fillStyle = "#080a0f";
+        ctx.beginPath();
+        ctx.arc(hunterX, sceneY - 38, 13, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(hunterX - 12, sceneY - 23);
+        ctx.lineTo(hunterX + 13, sceneY - 23);
+        ctx.lineTo(hunterX + 23, sceneY + 31);
+        ctx.lineTo(hunterX, sceneY + 22);
+        ctx.lineTo(hunterX - 23, sceneY + 31);
+        ctx.closePath();
+        ctx.fill();
+
+        const spiritX = viewWidth * 0.72;
+        const spiritY = sceneY - 8;
+        ctx.save();
+        ctx.shadowColor = "#c084fc";
+        ctx.shadowBlur = 30 * pulse;
+        ctx.fillStyle = "#c084fc";
+        ctx.beginPath();
+        ctx.moveTo(spiritX, spiritY - 27);
+        ctx.lineTo(spiritX + 22, spiritY);
+        ctx.lineTo(spiritX, spiritY + 27);
+        ctx.lineTo(spiritX - 22, spiritY);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = "rgba(216,180,254,0.7)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.ellipse(spiritX, spiritY, 38, 14, -0.25, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#f3e8ff";
+        ctx.font = "bold 30px monospace";
+        ctx.fillText("SPIRIT BOUND", centerX, viewHeight * 0.15, viewWidth - 40);
+        ctx.fillStyle = "#d1d5db";
+        ctx.font = "14px monospace";
+        ctx.fillText(
+          "Free the bound spirits trapped beyond the rift.",
+          centerX,
+          viewHeight * 0.77,
+          viewWidth - 40
+        );
+        drawMenuButton(
+          ctx,
+          "Skip to Menu",
+          "skipIntro",
+          centerX - 105,
+          viewHeight - 78,
+          210,
+          48
+        );
+        ctx.restore();
+        return;
+      }
+
+      if (state.screen === "ending") {
+        const background = ctx.createLinearGradient(0, 0, 0, viewHeight);
+        background.addColorStop(0, "#101820");
+        background.addColorStop(0.65, "#293746");
+        background.addColorStop(1, "#755f55");
+        ctx.fillStyle = background;
+        ctx.fillRect(0, 0, viewWidth, viewHeight);
+
+        const centerX = viewWidth / 2;
+        const spiritY = viewHeight * 0.42;
+        const glow = ctx.createRadialGradient(
+          centerX,
+          spiritY,
+          4,
+          centerX,
+          spiritY,
+          Math.min(viewWidth, viewHeight) * 0.3
+        );
+        glow.addColorStop(0, "rgba(216,180,254,0.5)");
+        glow.addColorStop(1, "rgba(216,180,254,0)");
+        ctx.fillStyle = glow;
+        ctx.fillRect(0, 0, viewWidth, viewHeight);
+
+        ctx.fillStyle = "rgba(251,191,36,0.16)";
+        ctx.beginPath();
+        ctx.ellipse(centerX, viewHeight * 0.78, viewWidth * 0.42, 28, 0, 0, Math.PI * 2);
+        ctx.fill();
+        const particles = [
+          [-90, 58, 3], [-54, -32, 2], [-28, 78, 2], [22, -72, 3],
+          [48, 42, 2], [82, -18, 2], [110, 82, 2], [-118, -64, 2]
+        ];
+        for (const [offsetX, offsetY, radius] of particles) {
+          ctx.fillStyle = "rgba(253,230,138,0.8)";
+          ctx.beginPath();
+          ctx.arc(centerX + offsetX, spiritY + offsetY, radius, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.save();
+        ctx.shadowColor = "#e9d5ff";
+        ctx.shadowBlur = 32;
+        ctx.fillStyle = "#e9d5ff";
+        ctx.beginPath();
+        ctx.moveTo(centerX, spiritY - 29);
+        ctx.lineTo(centerX + 22, spiritY);
+        ctx.lineTo(centerX, spiritY + 29);
+        ctx.lineTo(centerX - 22, spiritY);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#fef3c7";
+        ctx.font = "bold 24px monospace";
+        ctx.fillText("THE SPIRIT IS FREE", centerX, viewHeight * 0.15, viewWidth - 40);
+        ctx.fillStyle = "#f3f4f6";
+        ctx.font = "14px monospace";
+        ctx.fillText(
+          "The bound spirits rise into the quiet dawn.",
+          centerX,
+          viewHeight * 0.76,
+          viewWidth - 40
+        );
+        drawMenuButton(
+          ctx,
+          "Back to Main Menu",
+          "endingBack",
+          centerX - 130,
+          viewHeight - 78,
+          260,
+          48
+        );
+        ctx.restore();
+        return;
+      }
+
       ctx.fillStyle = "#1e2229";
       ctx.fillRect(panelX, panelY, panelWidth, panelHeight);
       ctx.strokeStyle = CONFIG.COLORS.gridBorder;
@@ -809,6 +972,7 @@
       state.cardRects = [];
       state.endTurnBtnRect = null;
       state.retryBtnRect = null;
+      state.endingBtnRect = null;
       if (state.screen !== "playing" || state.paused) {
         drawScreenOverlay(ctx);
         return;
@@ -936,14 +1100,14 @@
 
       if (state.gameStatus !== "playing") {
         const panelWidth = Math.max(0, Math.min(500, viewWidth - 32));
-        const panelHeight = 180;
+        const won = state.gameStatus === "won";
+        const panelHeight = won ? 220 : 180;
         const panelX = (viewWidth - panelWidth) / 2;
         const panelY = (viewHeight - panelHeight) / 2;
-        const retryWidth = 110;
+        const retryWidth = won ? 100 : 110;
         const retryHeight = 42;
-        const retryX = (viewWidth - retryWidth) / 2;
-        const retryY = panelY + 112;
-        const won = state.gameStatus === "won";
+        const retryX = won ? viewWidth / 2 - 150 : (viewWidth - retryWidth) / 2;
+        const retryY = panelY + (won ? 146 : 112);
 
         ctx.save();
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -976,6 +1140,25 @@
         ctx.fillStyle = "#ffffff";
         ctx.font = "13px monospace";
         ctx.fillText("Retry", retryX + retryWidth / 2, retryY + retryHeight / 2);
+        if (won) {
+          const endingWidth = 190;
+          const endingX = viewWidth / 2 - 38;
+          state.endingBtnRect = {
+            x: endingX,
+            y: retryY,
+            width: endingWidth,
+            height: retryHeight
+          };
+          ctx.fillStyle = "#2563eb";
+          ctx.fillRect(endingX, retryY, endingWidth, retryHeight);
+          ctx.fillStyle = "#ffffff";
+          ctx.font = "12px monospace";
+          ctx.fillText(
+            "Continue / Ending",
+            endingX + endingWidth / 2,
+            retryY + retryHeight / 2
+          );
+        }
         ctx.restore();
       }
     }
@@ -1031,14 +1214,19 @@
           } else if (buttonKey === "settings") {
             state.screen = "settings";
           }
+        } else if (state.screen === "intro" && buttonKey === "skipIntro") {
+          state.screen = "menu";
+        } else if (state.screen === "ending" && buttonKey === "endingBack") {
+          state.screen = "menu";
+          state.paused = false;
+          state.gameStatus = "playing";
         } else if (state.screen === "howto" || state.screen === "settings") {
           if (buttonKey === "back") {
             state.screen = "menu";
           } else if (state.screen === "settings" && buttonKey === "sound") {
             state.soundEnabled = !state.soundEnabled;
           } else if (state.screen === "settings" && buttonKey === "ending") {
-            state.gameStatus = "won";
-            state.screen = "playing";
+            state.screen = "ending";
             state.paused = false;
           }
         } else if (state.paused) {
@@ -1055,6 +1243,14 @@
       }
 
       if (state.gameStatus !== "playing") {
+        const ending = state.endingBtnRect;
+        if (state.gameStatus === "won" &&
+            ending &&
+            canvasX >= ending.x && canvasX <= ending.x + ending.width &&
+            canvasY >= ending.y && canvasY <= ending.y + ending.height) {
+          state.screen = "ending";
+          return;
+        }
         const retry = state.retryBtnRect;
         if (retry &&
             canvasX >= retry.x && canvasX <= retry.x + retry.width &&
