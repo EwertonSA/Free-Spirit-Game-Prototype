@@ -41,7 +41,7 @@
 </head>
 <body>
   <canvas id="gameCanvas" aria-label="6 by 8 Spirit Hunter game board"></canvas>
-  <div class="step-label">Step 14: Health &amp; Deck HUD Readouts</div>
+  <div class="step-label">Step 15: Level Win &amp; Fail State</div>
 
   <script>
     const CONFIG = {
@@ -88,6 +88,8 @@
       cardRects: [],
       endTurnBtnRect: null,
       turnNumber: 1,
+      gameStatus: "playing",
+      retryBtnRect: null,
       spirit: { col: 3, row: 0, bound: true, hp: 4, maxHp: 4 },
       enemies: [
         { col: 2, row: 5, hp: 2, facing: "down", hitFlashTimer: 0 },
@@ -108,17 +110,61 @@
     let boardX = 0;
     let boardY = 0;
     let lastFrameTime = 0;
+    let inputHandlersInitialized = false;
+    let renderStarted = false;
 
     function initGame() {
-      window.addEventListener("resize", resizeCanvas);
-      window.addEventListener("keydown", handleInput);
-      canvas.addEventListener("click", handleInput);
-      canvas.addEventListener("contextmenu", handleInput);
+      if (!inputHandlersInitialized) {
+        window.addEventListener("resize", resizeCanvas);
+        window.addEventListener("keydown", handleInput);
+        canvas.addEventListener("click", handleInput);
+        canvas.addEventListener("contextmenu", handleInput);
+        inputHandlersInitialized = true;
+      }
+      resetGameState();
       resizeCanvas();
       computeValidMoves();
       state.deck = shuffleArray(createStarterDeck());
       drawHand();
-      requestAnimationFrame(render);
+      if (!renderStarted) {
+        renderStarted = true;
+        requestAnimationFrame(render);
+      }
+    }
+
+    function resetGameState() {
+      state.grid = Array.from({ length: CONFIG.ROWS }, () => Array(CONFIG.COLS).fill(null));
+      state.hunter = {
+        col: 2,
+        row: 7,
+        hp: 5,
+        maxHp: 5,
+        facing: "up",
+        hitFlashTimer: 0
+      };
+      state.hasMovedThisTurn = false;
+      state.validMoves = [];
+      state.validTargets = [];
+      state.deck = [];
+      state.discard = [];
+      state.hand = [];
+      state.selectedCardIndex = null;
+      state.cardRects = [];
+      state.endTurnBtnRect = null;
+      state.turnNumber = 1;
+      state.gameStatus = "playing";
+      state.retryBtnRect = null;
+      state.spirit = { col: 3, row: 0, bound: true, hp: 4, maxHp: 4 };
+      state.enemies = [
+        { col: 2, row: 5, hp: 2, facing: "down", hitFlashTimer: 0 },
+        { col: 4, row: 2, hp: 2, facing: "down", hitFlashTimer: 0 }
+      ];
+      state.hazards = [
+        { col: 5, row: 4 },
+        { col: 5, row: 3 },
+        { col: 2, row: 4 }
+      ];
+      lastFrameTime = 0;
     }
 
     function createStarterDeck() {
@@ -153,12 +199,14 @@
     }
 
     function endPlayerTurn() {
+      if (state.gameStatus !== "playing") return;
       state.discard.push(...state.hand);
       state.hand = [];
       state.selectedCardIndex = null;
       state.validTargets = [];
       state.turnNumber += 1;
       runEnemyTurn();
+      if (state.gameStatus !== "playing") return;
       state.hasMovedThisTurn = false;
       computeValidMoves();
       drawHand();
@@ -280,10 +328,21 @@
       entity.hp = Math.max(0, entity.hp - CONFIG.hazardDamage);
       entity.hitFlashTimer = 0.25;
       state.hazards.splice(hazardIndex, 1);
+      checkLevelEnd();
+    }
+
+    function checkLevelEnd() {
+      if (state.spirit.hp <= 0) {
+        state.spirit.bound = false;
+        state.gameStatus = "won";
+      } else if (state.hunter.hp <= 0) {
+        state.gameStatus = "lost";
+      }
     }
 
     function runEnemyTurn() {
       for (const enemy of [...state.enemies]) {
+        if (state.gameStatus !== "playing") break;
         if (enemy.hp <= 0) continue;
 
         let distance =
@@ -318,6 +377,7 @@
 
         state.enemies = state.enemies.filter((fighter) => fighter.hp > 0);
         if (enemy.hp <= 0) continue;
+        if (state.gameStatus !== "playing") break;
 
         distance =
           Math.abs(enemy.col - state.hunter.col) + Math.abs(enemy.row - state.hunter.row);
@@ -329,10 +389,12 @@
           );
           state.hunter.hp = Math.max(0, state.hunter.hp - CONFIG.enemyDamage);
           state.hunter.hitFlashTimer = 0.25;
+          checkLevelEnd();
         }
       }
 
       state.enemies = state.enemies.filter((enemy) => enemy.hp > 0);
+      checkLevelEnd();
     }
 
     function getEntityAt(col, row) {
@@ -395,6 +457,7 @@
       state.discard.push(playedCard);
       state.selectedCardIndex = null;
       state.validTargets = [];
+      checkLevelEnd();
     }
 
     function drawBoard(ctx) {
@@ -542,6 +605,7 @@
     function drawUI(ctx) {
       state.cardRects = [];
       state.endTurnBtnRect = null;
+      state.retryBtnRect = null;
       const cardWidth = 110;
       const cardHeight = 140;
       const cardGap = 12;
@@ -637,28 +701,85 @@
         deckX + ctx.measureText(`Deck: ${state.deck.length} · `).width;
       drawReadout("Discard: ", state.discard.length, discardX, hudY + 30, "#c084fc");
       ctx.restore();
+
+      if (state.gameStatus !== "playing") {
+        const panelWidth = Math.max(0, Math.min(500, viewWidth - 32));
+        const panelHeight = 180;
+        const panelX = (viewWidth - panelWidth) / 2;
+        const panelY = (viewHeight - panelHeight) / 2;
+        const retryWidth = 110;
+        const retryHeight = 42;
+        const retryX = (viewWidth - retryWidth) / 2;
+        const retryY = panelY + 112;
+        const won = state.gameStatus === "won";
+
+        ctx.save();
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.fillStyle = "rgba(0,0,0,0.72)";
+        ctx.fillRect(0, 0, viewWidth, viewHeight);
+        ctx.fillStyle = "#1e2229";
+        ctx.fillRect(panelX, panelY, panelWidth, panelHeight);
+        ctx.strokeStyle = CONFIG.COLORS.gridBorder;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(panelX + 1, panelY + 1, panelWidth - 2, panelHeight - 2);
+        ctx.fillStyle = won ? "#34d399" : "#f87171";
+        ctx.font = "bold 18px monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(
+          won ? "LEVEL CLEARED - SPIRIT FREED" : "LEVEL FAILED - HUNTER FALLEN",
+          viewWidth / 2,
+          panelY + 58,
+          panelWidth - 24
+        );
+
+        state.retryBtnRect = {
+          x: retryX,
+          y: retryY,
+          width: retryWidth,
+          height: retryHeight
+        };
+        ctx.fillStyle = "#2563eb";
+        ctx.fillRect(retryX, retryY, retryWidth, retryHeight);
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "13px monospace";
+        ctx.fillText("Retry", retryX + retryWidth / 2, retryY + retryHeight / 2);
+        ctx.restore();
+      }
     }
 
     function handleInput(e) {
       if (e.type === "keydown") {
         if (e.code === "Space") {
           e.preventDefault();
-          if (!e.repeat) endPlayerTurn();
+          if (state.gameStatus === "playing" && !e.repeat) endPlayerTurn();
         }
         return;
       }
       if (e.type === "contextmenu") {
         e.preventDefault();
-        state.selectedCardIndex = null;
-        computeValidTargets();
+        if (state.gameStatus === "playing") {
+          state.selectedCardIndex = null;
+          computeValidTargets();
+        }
         return;
       }
       if (e.type !== "click") return;
-      if (boardScale === 0) return;
 
       const rect = canvas.getBoundingClientRect();
       const canvasX = (e.clientX - rect.left) * (viewWidth / rect.width);
       const canvasY = (e.clientY - rect.top) * (viewHeight / rect.height);
+      if (state.gameStatus !== "playing") {
+        const retry = state.retryBtnRect;
+        if (retry &&
+            canvasX >= retry.x && canvasX <= retry.x + retry.width &&
+            canvasY >= retry.y && canvasY <= retry.y + retry.height) {
+          initGame();
+        }
+        return;
+      }
+      if (boardScale === 0) return;
+
       const localX = (canvasX - boardX) / boardScale;
       const localY = (canvasY - boardY) / boardScale;
       const endTurnBtn = state.endTurnBtnRect;
