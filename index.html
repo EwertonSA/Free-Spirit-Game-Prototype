@@ -41,7 +41,7 @@
 </head>
 <body>
   <canvas id="gameCanvas" aria-label="6 by 8 Spirit Hunter game board"></canvas>
-  <div class="step-label">Step 17: Backstab Positional Card</div>
+  <div class="step-label">Step 18: Main Menu, How to Play, Settings &amp; Pause</div>
 
   <script>
     const CONFIG = {
@@ -98,6 +98,10 @@
       turnNumber: 1,
       gameStatus: "playing",
       retryBtnRect: null,
+      screen: "menu",
+      paused: false,
+      soundEnabled: true,
+      menuBtnRects: {},
       spirit: { col: 3, row: 0, bound: true, hp: 4, maxHp: 4 },
       enemies: [
         { col: 2, row: 5, hp: 2, facing: "down", hitFlashTimer: 0 },
@@ -122,6 +126,16 @@
     let renderStarted = false;
 
     function initGame() {
+      resetGameState();
+      state.screen = "playing";
+      state.paused = false;
+      resizeCanvas();
+      computeValidMoves();
+      state.deck = shuffleArray(createStarterDeck());
+      drawHand();
+    }
+
+    function initializeApp() {
       if (!inputHandlersInitialized) {
         window.addEventListener("resize", resizeCanvas);
         window.addEventListener("keydown", handleInput);
@@ -129,11 +143,7 @@
         canvas.addEventListener("contextmenu", handleInput);
         inputHandlersInitialized = true;
       }
-      resetGameState();
       resizeCanvas();
-      computeValidMoves();
-      state.deck = shuffleArray(createStarterDeck());
-      drawHand();
       if (!renderStarted) {
         renderStarted = true;
         requestAnimationFrame(render);
@@ -162,6 +172,9 @@
       state.turnNumber = 1;
       state.gameStatus = "playing";
       state.retryBtnRect = null;
+      state.screen = "playing";
+      state.paused = false;
+      state.menuBtnRects = {};
       state.spirit = { col: 3, row: 0, bound: true, hp: 4, maxHp: 4 };
       state.enemies = [
         { col: 2, row: 5, hp: 2, facing: "down", hitFlashTimer: 0 },
@@ -209,7 +222,7 @@
     }
 
     function endPlayerTurn() {
-      if (state.gameStatus !== "playing") return;
+      if (state.screen !== "playing" || state.paused || state.gameStatus !== "playing") return;
       state.discard.push(...state.hand);
       state.hand = [];
       state.selectedCardIndex = null;
@@ -693,10 +706,113 @@
       ctx.fillText(label, x, y);
     }
 
+    function drawMenuButton(ctx, label, key, x, y, width, height) {
+      state.menuBtnRects[key] = { x, y, width, height };
+      ctx.fillStyle = "#2563eb";
+      ctx.fillRect(x, y, width, height);
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "14px monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, x + width / 2, y + height / 2, width - 16);
+    }
+
+    function drawScreenOverlay(ctx) {
+      state.menuBtnRects = {};
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const panelWidth = Math.min(620, viewWidth - 32);
+      const panelHeight = state.screen === "howto"
+        ? 430
+        : state.screen === "menu" ? 390 : 360;
+      const panelX = (viewWidth - panelWidth) / 2;
+      const panelY = (viewHeight - panelHeight) / 2;
+      const centerX = viewWidth / 2;
+
+      ctx.save();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = state.paused ? "rgba(0,0,0,0.78)" : "#121418";
+      ctx.fillRect(0, 0, viewWidth, viewHeight);
+      ctx.fillStyle = "#1e2229";
+      ctx.fillRect(panelX, panelY, panelWidth, panelHeight);
+      ctx.strokeStyle = CONFIG.COLORS.gridBorder;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(panelX + 1, panelY + 1, panelWidth - 2, panelHeight - 2);
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "#e5e7eb";
+
+      if (state.screen === "menu") {
+        ctx.font = "bold 30px monospace";
+        ctx.fillText("SPIRIT BOUND", centerX, panelY + 70, panelWidth - 32);
+        drawMenuButton(ctx, "Start", "start", centerX - 100, panelY + 132, 200, 48);
+        drawMenuButton(ctx, "How to play", "howto", centerX - 100, panelY + 198, 200, 48);
+        drawMenuButton(ctx, "Settings", "settings", centerX - 100, panelY + 264, 200, 48);
+      } else if (state.screen === "howto") {
+        ctx.font = "bold 22px monospace";
+        ctx.fillText("HOW TO PLAY", centerX, panelY + 52);
+        ctx.textAlign = "left";
+        ctx.font = "13px monospace";
+        ctx.fillStyle = "#e5e7eb";
+        [
+          "Move one orthogonal tile once per turn; Space ends the turn.",
+          "Select a card, then click a highlighted target to play it.",
+          "Strike and Shot damage; Ambush is stronger from the side or rear.",
+          "Shove pushes; Grapple pulls along clear cardinal lines.",
+          "Face enemies and avoid hazards, which deal 1 damage.",
+          "Free the bound Spirit before the Hunter falls."
+        ].forEach((line, index) => {
+          ctx.fillText(line, panelX + 28, panelY + 96 + index * 28, panelWidth - 56);
+        });
+        drawMenuButton(ctx, "Back", "back", centerX - 75, panelY + 344, 150, 46);
+      } else if (state.screen === "settings") {
+        ctx.font = "bold 22px monospace";
+        ctx.fillText("SETTINGS", centerX, panelY + 55);
+        drawMenuButton(
+          ctx,
+          `Sound: ${state.soundEnabled ? "ON" : "OFF"}`,
+          "sound",
+          centerX - 125,
+          panelY + 112,
+          250,
+          46
+        );
+        drawMenuButton(ctx, "Play Ending", "ending", centerX - 125, panelY + 176, 250, 46);
+        drawMenuButton(ctx, "Back", "back", centerX - 75, panelY + 240, 150, 46);
+      } else if (state.paused) {
+        ctx.font = "bold 22px monospace";
+        ctx.fillText("PAUSED", centerX, panelY + 55);
+        drawMenuButton(ctx, "Resume", "resume", centerX - 125, panelY + 112, 250, 46);
+        drawMenuButton(
+          ctx,
+          "Restart level",
+          "restart",
+          centerX - 125,
+          panelY + 176,
+          250,
+          46
+        );
+        drawMenuButton(
+          ctx,
+          "Back to the main menu",
+          "mainMenu",
+          centerX - 150,
+          panelY + 240,
+          300,
+          46
+        );
+      }
+
+      ctx.restore();
+    }
+
     function drawUI(ctx) {
       state.cardRects = [];
       state.endTurnBtnRect = null;
       state.retryBtnRect = null;
+      if (state.screen !== "playing" || state.paused) {
+        drawScreenOverlay(ctx);
+        return;
+      }
       const cardWidth = 110;
       const cardHeight = 140;
       const cardGap = 12;
@@ -866,15 +982,25 @@
 
     function handleInput(e) {
       if (e.type === "keydown") {
-        if (e.code === "Space") {
+        if (e.code === "Escape" &&
+            state.screen === "playing" &&
+            state.gameStatus === "playing") {
           e.preventDefault();
-          if (state.gameStatus === "playing" && !e.repeat) endPlayerTurn();
+          state.paused = !state.paused;
+        } else if (e.code === "Space") {
+          e.preventDefault();
+          if (state.screen === "playing" &&
+              !state.paused &&
+              state.gameStatus === "playing" &&
+              !e.repeat) {
+            endPlayerTurn();
+          }
         }
         return;
       }
       if (e.type === "contextmenu") {
         e.preventDefault();
-        if (state.gameStatus === "playing") {
+        if (state.screen === "playing" && !state.paused && state.gameStatus === "playing") {
           state.selectedCardIndex = null;
           computeValidTargets();
         }
@@ -885,6 +1011,49 @@
       const rect = canvas.getBoundingClientRect();
       const canvasX = (e.clientX - rect.left) * (viewWidth / rect.width);
       const canvasY = (e.clientY - rect.top) * (viewHeight / rect.height);
+      if (state.screen !== "playing" || state.paused) {
+        const button = Object.entries(state.menuBtnRects).find(([, bounds]) =>
+          canvasX >= bounds.x &&
+          canvasX <= bounds.x + bounds.width &&
+          canvasY >= bounds.y &&
+          canvasY <= bounds.y + bounds.height
+        );
+        if (!button) return;
+
+        const [buttonKey] = button;
+        if (state.screen === "menu") {
+          if (buttonKey === "start") {
+            state.screen = "playing";
+            state.paused = false;
+            initGame();
+          } else if (buttonKey === "howto") {
+            state.screen = "howto";
+          } else if (buttonKey === "settings") {
+            state.screen = "settings";
+          }
+        } else if (state.screen === "howto" || state.screen === "settings") {
+          if (buttonKey === "back") {
+            state.screen = "menu";
+          } else if (state.screen === "settings" && buttonKey === "sound") {
+            state.soundEnabled = !state.soundEnabled;
+          } else if (state.screen === "settings" && buttonKey === "ending") {
+            state.gameStatus = "won";
+            state.screen = "playing";
+            state.paused = false;
+          }
+        } else if (state.paused) {
+          if (buttonKey === "resume") {
+            state.paused = false;
+          } else if (buttonKey === "restart") {
+            initGame();
+          } else if (buttonKey === "mainMenu") {
+            state.screen = "menu";
+            state.paused = false;
+          }
+        }
+        return;
+      }
+
       if (state.gameStatus !== "playing") {
         const retry = state.retryBtnRect;
         if (retry &&
@@ -940,9 +1109,11 @@
     function render(timestamp) {
       const dt = lastFrameTime === 0 ? 0 : Math.max(0, (timestamp - lastFrameTime) / 1000);
       lastFrameTime = timestamp;
-      state.hunter.hitFlashTimer = Math.max(0, state.hunter.hitFlashTimer - dt);
-      for (const enemy of state.enemies) {
-        enemy.hitFlashTimer = Math.max(0, enemy.hitFlashTimer - dt);
+      if (state.screen === "playing" && !state.paused) {
+        state.hunter.hitFlashTimer = Math.max(0, state.hunter.hitFlashTimer - dt);
+        for (const enemy of state.enemies) {
+          enemy.hitFlashTimer = Math.max(0, enemy.hitFlashTimer - dt);
+        }
       }
 
       ctx.setTransform(
@@ -955,16 +1126,18 @@
       );
       ctx.clearRect(0, 0, viewWidth, viewHeight);
       ctx.save();
-      ctx.translate(boardX, boardY);
-      ctx.scale(boardScale, boardScale);
-      drawBoard(ctx);
-      drawEntities(ctx);
+      if (state.screen === "playing") {
+        ctx.translate(boardX, boardY);
+        ctx.scale(boardScale, boardScale);
+        drawBoard(ctx);
+        drawEntities(ctx);
+      }
       drawUI(ctx);
       ctx.restore();
       requestAnimationFrame(render);
     }
 
-    initGame();
+    initializeApp();
   </script>
 </body>
 </html>
